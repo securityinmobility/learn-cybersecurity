@@ -20,6 +20,7 @@ const fs = require('fs');
 
 const { CARDS } = require(process.env.CARDS_PATH || path.join(__dirname, '../html/phinder/cards.js'));
 const PORT = +process.env.PORT || 3000;
+const HOST = process.env.HOST;            // unset = all interfaces; the Docker image sets 127.0.0.1 (only nginx can reach it)
 
 const ROUND = { phish: 6, legit: 4 };     // cards in a short game (or all cards)
 const MAX_ROOMS = 60;
@@ -242,4 +243,4 @@ setInterval(() => {
 
 http.createServer((req, res) => {
   handle(req, res).catch(() => { try { json(res, 500, { error: 'Server error.' }); } catch (e) {} });
-}).listen(PORT, () => {});
+}).listen({ port: PORT, host: HOST }, () => {});

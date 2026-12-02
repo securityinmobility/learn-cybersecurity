@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - "main"
-  # weekly rebuild so nginx/node base image updates reach the server
+  # weekly rebuild so nginx base image and Alpine package (nodejs) updates reach the server
   schedule:
     - cron: "0 4 * * 1"
   workflow_dispatch:
@@ -31,21 +31,11 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push web image
+      - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: .
-          target: web
           pull: true
           push: true
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}:latest
-          platforms: linux/amd64
-      - name: Build and push Phinder image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          target: phinder
-          pull: true
-          push: true
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_REPO }}-phinder:latest
           platforms: linux/amd64

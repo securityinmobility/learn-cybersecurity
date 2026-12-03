@@ -1,10 +1,10 @@
-/* Phinder online rooms. Plain Node.js, no dependencies.
+/* Phinder online rooms, and the static pages (STATIC_DIR). Plain Node.js, no dependencies.
  *
  * Privacy: everything lives in memory only. No database, no files, no logs,
  * no IP addresses, no names. Players are just random IDs that disappear
  * when a room is closed or idle.
  *
- * API (all JSON, behind nginx at /api/):
+ * API (all JSON, under /api/):
  *   POST /api/rooms             {all?}   -> { code, key }          create a room (key = host secret); all = play every card
  *   GET  /api/rooms/CODE                 -> { ok }                 does the room exist?
  *   POST /api/rooms/CODE/join            -> { pid }                join as player
@@ -20,7 +20,6 @@ const fs = require('fs');
 
 const { CARDS } = require(process.env.CARDS_PATH || path.join(__dirname, '../html/phinder/cards.js'));
 const PORT = +process.env.PORT || 3000;
-const HOST = process.env.HOST;            // unset = all interfaces; the Docker image sets 127.0.0.1 (only nginx can reach it)
 
 const ROUND = { phish: 6, legit: 4 };     // cards in a short game (or all cards)
 const MAX_ROOMS = 60;
@@ -148,7 +147,7 @@ async function handle(req, res) {
     if (key && safeEq(key, room.key)) client = { role: 'host' };
     else if (pid && room.players.has(pid)) client = { role: 'player', pid };
     else return json(res, 403, { error: 'Not in this room.' });
-    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', 'Connection': 'keep-alive' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive' });
     res.write('retry: 2000\n\n');
     client.res = res;
     room.clients.add(client);
@@ -215,21 +214,38 @@ async function handle(req, res) {
   return json(res, 404, { error: 'Not found.' });
 }
 
-/* Local testing only: STATIC_DIR=../html node server.js serves the site too.
-   In production nginx serves the files and only forwards /api/. */
+/* Static pages: STATIC_DIR=../html node server.js serves the site too (the Docker image sets it).
+   Without STATIC_DIR only the API is served. */
 const STATIC_DIR = process.env.STATIC_DIR ? path.resolve(process.env.STATIC_DIR) : null;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml' };
 function serveStatic(req, res, url) {
   if (!STATIC_DIR) return json(res, 404, { error: 'Not found.' });
+  if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'Method not allowed.' });
   let file = path.join(STATIC_DIR, decodeURIComponent(url.pathname));
-  if (!file.startsWith(STATIC_DIR)) return json(res, 403, { error: 'No.' });
+  if (!file.startsWith(STATIC_DIR + path.sep)) return json(res, 403, { error: 'No.' });
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
-  fs.readFile(file, (err, data) => {
-    if (err) return json(res, 404, { error: 'Not found.' });
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
-    res.end(data);
+  fs.stat(file, (err, st) => {
+    if (err || !st.isFile()) return json(res, 404, { error: 'Not found.' });
+    // Browsers always check for a newer version (cheap: unchanged files answer 304).
+    const modified = st.mtime.toUTCString();
+    const headers = { 'Cache-Control': 'no-cache', 'Last-Modified': modified };
+    if (req.headers['if-modified-since'] === modified) { res.writeHead(304, headers); return res.end(); }
+    fs.readFile(file, (err, data) => {
+      if (err) return json(res, 404, { error: 'Not found.' });
+      res.writeHead(200, { ...headers, 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Content-Length': data.length });
+      res.end(data);
+    });
   });
 }
+
+/* Sent with every response (pages, API, live updates).
+   Everything is self-contained: no third-party fonts, scripts or trackers. */
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()',
+};
 
 /* keep connections alive through proxies; drop idle rooms */
 setInterval(() => {
@@ -241,6 +257,11 @@ setInterval(() => {
   }
 }, 20000).unref();
 
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
+  for (const name in SECURITY_HEADERS) res.setHeader(name, SECURITY_HEADERS[name]);
   handle(req, res).catch(() => { try { json(res, 500, { error: 'Server error.' }); } catch (e) {} });
-}).listen({ port: PORT, host: HOST }, () => {});
+});
+// Keep idle connections open longer than Traefik does (90 s), so Traefik never
+// reuses a connection Node has just closed (that would show up as a 502).
+server.keepAliveTimeout = 95 * 1000;
+server.listen(PORT, () => {});

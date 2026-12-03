@@ -2,13 +2,13 @@
 #   docker compose -f docker-compose.local.yaml up -d --build
 #   docker compose -f docker-compose.local.yaml down
 # Phones in the same network can join via http://<your-computer-ip>:8080/phinder/
-# html/, nginx.conf and server.js are mounted, so edits need no rebuild (see README).
+# html/ and server.js are mounted, so edits need no rebuild (see README).
 services:
   web:
     build: .
     ports:
       - "8080:80"
+    read_only: true
     volumes:
-      - ./html:/usr/share/nginx/html:ro
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./phinder-server/server.js:/app/server.js:ro
+      - ./html:/app/html:ro
+      - ./phinder-server/server.js:/app/phinder-server/server.js:ro
